@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Gökyüzü Kaptanı - El Hareketi Kontrollü Uçak Oyunu</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Fredoka & Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- MediaPipe Hands & Drawing Utils CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- Tone.js (Sentetik Ses Efektleri İçin - Harici ses dosyası gerektirmez) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+        }
+        h1, h2, h3, .game-font {
+            font-family: 'Fredoka', sans-serif;
+        }
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            background: linear-gradient(180deg, #0284c7 0%, #38bdf8 55%, #bae6fd 100%);
+        }
+        /* Kamera Önizleme Kutusu (Ayna Efekti) */
+        .camera-pip {
+            transform: scaleX(-1);
+        }
+        /* Özel Cam Efekti (Glassmorphism) */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.35), 0 8px 10px -6px rgba(0, 0, 0, 0.25);
+        }
+        /* 3D Görünümlü Oyun Butonları */
+        .btn-3d {
+            transition: all 0.15s ease;
+            box-shadow: 0 5px 0 #0369a1;
+        }
+        .btn-3d:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 7px 0 #0369a1;
+        }
+        .btn-3d:active {
+            transform: translateY(3px);
+            box-shadow: 0 2px 0 #0369a1;
+        }
+        .btn-3d-amber {
+            transition: all 0.15s ease;
+            box-shadow: 0 5px 0 #b45309;
+        }
+        .btn-3d-amber:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 7px 0 #b45309;
+        }
+        .btn-3d-amber:active {
+            transform: translateY(3px);
+            box-shadow: 0 2px 0 #b45309;
+        }
+        .btn-3d-emerald {
+            transition: all 0.15s ease;
+            box-shadow: 0 5px 0 #047857;
+        }
+        .btn-3d-emerald:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 7px 0 #047857;
+        }
+        .btn-3d-emerald:active {
+            transform: translateY(3px);
+            box-shadow: 0 2px 0 #047857;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden text-white">
+
+    <!-- Ana Oyun Canvas'ı -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Üst Bilgi Paneli (HUD) -->
+    <div id="hudPanel" class="hidden fixed top-0 left-0 right-0 z-20 p-3 sm:p-5 flex flex-wrap justify-between items-start pointer-events-none gap-3">
+        <!-- Sol: Skor ve Rekor -->
+        <div class="flex items-center gap-3">
+            <div class="glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 text-xl">
+                    🏆
+                </div>
+                <div>
+                    <div class="text-[11px] uppercase tracking-wider text-sky-200 font-semibold">Mesafe / Puan</div>
+                    <div id="scoreDisplay" class="game-font text-2xl sm:text-3xl font-bold text-white leading-none">0</div>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl px-4 py-2.5 hidden sm:flex items-center gap-3">
+                <div>
+                    <div class="text-[11px] uppercase tracking-wider text-amber-300 font-semibold">En Yüksek Skor</div>
+                    <div id="highScoreHud" class="game-font text-xl font-bold text-amber-400 leading-none">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Orta: Canlar ve Kalkan Durumu -->
+        <div class="glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-4">
+            <div class="flex items-center gap-1.5" id="livesContainer" title="Kalan Can">
+                <!-- Can kalpleri JS ile doldurulacak -->
+            </div>
+            <div id="shieldIndicator" class="hidden items-center gap-1.5 bg-cyan-500/25 border border-cyan-400/50 px-2.5 py-1 rounded-xl text-cyan-200 text-xs font-bold animate-pulse">
+                <span>🛡️</span>
+                <span>KALKAN AKTİF</span>
+            </div>
+        </div>
+
+        <!-- Sağ: Kontrol Modu ve Ses Butonu -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <div id="controlModeBadge" class="glass-panel rounded-xl px-3 py-2 text-xs font-semibold flex items-center gap-2 text-emerald-300 border-emerald-400/30">
+                <span id="controlModeDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+                <span id="controlModeText">Kamera Bekleniyor</span>
+            </div>
+            <button id="soundToggleBtn" class="glass-panel hover:bg-slate-800/80 rounded-xl p-2.5 text-lg transition cursor-pointer" title="Sesi Aç/Kapat">
+                🔊
+            </button>
+        </div>
+    </div>
+
+    <!-- Sağ Alt Köşe: Canlı Kamera ve El İskeleti Önizlemesi -->
+    <div id="cameraPreviewWrapper" class="fixed bottom-4 right-4 z-30 w-40 h-32 sm:w-56 sm:h-40 rounded-2xl overflow-hidden glass-panel border-2 border-sky-400/50 shadow-2xl transition-all duration-300">
+        <!-- Gizli ham video akışı -->
+        <video id="inputVideo" class="hidden" playsinline></video>
+        <!-- İşlenmiş ayna görüntüsü ve el iskeleti canvas'ı -->
+        <canvas id="outputCameraCanvas" class="w-full h-full object-cover camera-pip bg-slate-900"></canvas>
+        
+        <!-- Kamera Durum Etiketi -->
+        <div class="absolute top-2 left-2 right-2 flex justify-between items-center pointer-events-none">
+            <span id="handStatusTag" class="bg-slate-900/85 text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-medium text-amber-300 border border-white/10">
+                El Bekleniyor...
+            </span>
+        </div>
+
+        <!-- Kamera Kapalı / Yedek Mod Durumu -->
+        <div id="cameraFallbackOverlay" class="hidden absolute inset-0 bg-slate-900/90 flex flex-col items-center justify-center p-2 text-center">
+            <span class="text-2xl mb-1">🖱️⌨️</span>
+            <p class="text-[11px] text-slate-300 font-medium leading-tight">Fare veya Yön Tuşları ile Kontrol Ediliyor</p>
+        </div>
+    </div>
+
+    <!-- Başlangıç Ekranı (Start Modal) -->
+    <div id="startScreen" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+        <div class="glass-panel max-w-lg w-full rounded-3xl p-6 sm:p-8 text-center border border-white/20">
+            <div class="inline-flex items-center justify-center w-20 h-20 rounded-3xl bg-gradient-to-tr from-sky-500 to-cyan-300 text-4xl shadow-lg mb-4 animate-bounce">
+                ✈️
+            </div>
+            <h1 class="game-font text-3xl sm:text-4xl font-bold text-white tracking-tight mb-2">
+                GÖKYÜZÜ KAPTANI
+            </h1>
+            <p class="text-sky-200 text-sm sm:text-base mb-6">
+                El hareketlerinle uçağı yönlendir, gökdelenlerden, füzelerden ve fırtına bulutlarından kaç!
+            </p>
+
+            <!-- Nasıl Oynanır Kartları -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left mb-6">
+                <div class="bg-white/5 border border-white/10 rounded-2xl p-3.5">
+                    <div class="text-base font-bold text-sky-300 mb-1">✋ Kamera Kontrolü</div>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        Elini kameraya göster. Elini <strong>yukarı-aşağı ve sağa-sola</strong> hareket ettirerek uçağı uçur.
+                    </p>
+                </div>
+                <div class="bg-white/5 border border-white/10 rounded-2xl p-3.5">
+                    <div class="text-base font-bold text-amber-300 mb-1">🛡️ Güçlendirmeler</div>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        <strong>Altın Yıldızlar</strong> +50 puan verir. <strong>Mavi Kalkan</strong> seni bir çarpışmadan korur!
+                    </p>
+                </div>
+            </div>
+
+            <!-- Kamera Durum Mesajı -->
+            <div id="cameraStatusBox" class="mb-6 px-4 py-3 rounded-2xl bg-sky-500/15 border border-sky-400/30 text-xs sm:text-sm text-sky-200 flex items-center justify-center gap-2">
+                <span id="cameraStatusIcon" class="inline-block w-3 h-3 rounded-full bg-amber-400 animate-ping"></span>
+                <span id="cameraInitMessage">Kamera izni verilerek el takibi başlatılabilir.</span>
+            </div>
+
+            <!-- Aksiyon Butonları -->
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+                <button id="startWithCameraBtn" class="btn-3d flex-1 bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 text-white font-bold py-3.5 px-6 rounded-2xl text-base cursor-pointer flex items-center justify-center gap-2">
+                    <span>📷</span>
+                    <span>Kamera ile Oyna</span>
+                </button>
+                <button id="startWithManualBtn" class="btn-3d-amber flex-1 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-bold py-3.5 px-6 rounded-2xl text-base cursor-pointer flex items-center justify-center gap-2">
+                    <span>🖱️</span>
+                    <span>Fare / Klavye</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Oyun Bitti Ekranı (Game Over Modal) -->
+    <div id="gameOverScreen" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+        <div class="glass-panel max-w-md w-full rounded-3xl p-6 sm:p-8 text-center border border-rose-500/30">
+            <div class="inline-flex items-center justify-center w-20 h-20 rounded-3xl bg-rose-500/20 border border-rose-400/40 text-4xl mb-4">
+                💥
+            </div>
+            <h2 class="game-font text-3xl sm:text-4xl font-bold text-white mb-1">
+                UÇUŞ SONA ERDİ!
+            </h2>
+            <p id="newRecordBadge" class="hidden text-amber-400 font-bold text-sm mb-4 animate-bounce">
+                🎉 YENİ REKOR KIRDINI! 🎉
+            </p>
+
+            <div class="grid grid-cols-2 gap-3 my-6">
+                <div class="bg-white/5 border border-white/10 rounded-2xl p-4">
+                    <div class="text-xs text-slate-400 uppercase font-semibold">Toplam Skor</div>
+                    <div id="finalScoreText" class="game-font text-3xl font-bold text-white mt-1">0</div>
+                </div>
+                <div class="bg-amber-500/10 border border-amber-400/30 rounded-2xl p-4">
+                    <div class="text-xs text-amber-300 uppercase font-semibold">En Yüksek Skor</div>
+                    <div id="finalHighScoreText" class="game-font text-3xl font-bold text-amber-400 mt-1">0</div>
+                </div>
+            </div>
+
+            <button id="restartBtn" class="btn-3d-emerald w-full bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-bold py-4 px-6 rounded-2xl text-lg cursor-pointer flex items-center justify-center gap-2">
+                <span>🔄</span>
+                <span>Tekrar Uç</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * GÖKYÜZÜ KAPTANI - El Hareketi Kontrollü Uçak Oyunu
+         * Mimari:
+         * 1. Ses Motoru (Tone.js ile harici dosya gerektirmeyen ses efektleri)
+         * 2. Kamera ve MediaPipe Hands El Takip Modülü
+         * 3. Yedek Kontrol Sistemi (Fare / Dokunmatik / Klavye Yön Tuşları)
+         * 4. Dinamik Canvas Oyun Döngüsü (Paralaks bulutlar, şehir silüeti, engeller, güçlendirmeler, parçacıklar)
+         */
+
+        // --- DOM Elemanları ---
+        const gameCanvas = document.getElementById('gameCanvas');
+        const ctx = gameCanvas.getContext('2d');
+        const inputVideo = document.getElementById('inputVideo');
+        const outputCameraCanvas = document.getElementById('outputCameraCanvas');
+        const camCtx = outputCameraCanvas.getContext('2d');
+
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const hudPanel = document.getElementById('hudPanel');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const highScoreHud = document.getElementById('highScoreHud');
+        const livesContainer = document.getElementById('livesContainer');
+        const shieldIndicator = document.getElementById('shieldIndicator');
+        const handStatusTag = document.getElementById('handStatusTag');
+        const cameraFallbackOverlay = document.getElementById('cameraFallbackOverlay');
+        const controlModeText = document.getElementById('controlModeText');
+        const controlModeDot = document.getElementById('controlModeDot');
+        const cameraInitMessage = document.getElementById('cameraInitMessage');
+        const cameraStatusIcon = document.getElementById('cameraStatusIcon');
+        const soundToggleBtn = document.getElementById('soundToggleBtn');
+
+        // --- Oyun Durumu ve Ayarlar ---
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let controlMode = 'CAMERA'; // CAMERA veya MANUAL
+        let isCameraReady = false;
+        let isHandDetected = false;
+        let soundEnabled = true;
+
+        let score = 0;
+        let highScore = parseInt(localStorage.getItem('gokyuzuKaptaniHighScore') || '0', 10);
+        let lives = 3;
+        const maxLives = 3;
+        let hasShield = false;
+        let invulnerableTimer = 0; // Hasar aldıktan sonra kısa süreli dokunulmazlık
+        let screenShake = 0;
+
+        // Zorluk ve Hız Parametreleri
+        let baseSpeed = 5;
+        let currentSpeed = 5;
+        let frameCount = 0;
+        let spawnTimer = 0;
+
+        // Hedef Konum (El veya Fare tarafından güncellenir, 0.0 - 1.0 normalize koordinat)
+        let targetNormX = 0.18;
+        let targetNormY = 0.5;
+
+        // --- Uçak Nesnesi ---
+        const plane = {
+            x: 140,
+            y: 300,
+            width: 74,
+            height: 36,
+            vx: 0,
+            vy: 0,
+            angle: 0,
+            propellerAngle: 0
+        };
+
+        // --- Oyun Varlık Dizileri ---
+        let obstacles = [];
+        let collectibles = [];
+        let particles = [];
+        let bgClouds = [];
+        let cityBuildings = [];
+
+        // --- Klavye Durumu ---
+        const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, w: false, s: false, a: false, d: false };
+
+        // --- Ses Motoru (Tone.js) ---
+        let synth = null;
+        let noiseSynth = null;
+
+        async function initAudio() {
+            try {
+                if (Tone.context.state !== 'running') {
+                    await Tone.start();
+                }
+                if (!synth) {
+                    synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                    synth.volume.value = -10;
+                }
+                if (!noiseSynth) {
+                    noiseSynth = new Tone.NoiseSynth({
+                        noise: { type: 'brown' },
+                        envelope: { attack: 0.01, decay: 0.3, sustain: 0 }
+                    }).toDestination();
+                    noiseSynth.volume.value = -8;
+                }
+            } catch (err) {
+                console.warn('Ses başlatılamadı:', err);
+            }
+        }
+
+        function playSound(type) {
+            if (!soundEnabled || !synth) return;
+            try {
+                const now = Tone.now();
+                if (type === 'star') {
+                    synth.triggerAttackRelease(['C5', 'E5', 'G5'], '16n', now);
+                } else if (type === 'shield') {
+                    synth.triggerAttackRelease(['D4', 'F#4', 'A4', 'D5'], '8n', now);
+                } else if (type === 'hit') {
+                    if (noiseSynth) noiseSynth.triggerAttackRelease('8n', now);
+                    synth.triggerAttackRelease(['C3', 'G2'], '8n', now);
+                } else if (type === 'shieldBreak') {
+                    synth.triggerAttackRelease(['A4', 'E4', 'C4'], '16n', now);
+                } else if (type === 'gameover') {
+                    synth.triggerAttackRelease(['E4', 'D4', 'C4', 'B3'], '4n', now);
+                }
+            } catch (e) {
+                // Ses çalma hatasını sessizce yoksay
+            }
+        }
+
+        soundToggleBtn.addEventListener('click', () => {
+            soundEnabled = !soundEnabled;
+            soundToggleBtn.textContent = soundEnabled ? '🔊' : '🔇';
+        });
+
+        // --- Canvas Boyutlandırma ve Arka Plan Oluşturma ---
+        function resizeCanvas() {
+            gameCanvas.width = window.innerWidth;
+            gameCanvas.height = window.innerHeight;
+            initEnvironment();
+        }
+
+        function initEnvironment() {
+            bgClouds = [];
+            for (let i = 0; i < 8; i++) {
+                bgClouds.push({
+                    x: Math.random() * gameCanvas.width,
+                    y: Math.random() * (gameCanvas.height * 0.65),
+                    scale: 0.6 + Math.random() * 0.9,
+                    speed: 0.4 + Math.random() * 0.8
+                });
+            }
+
+            cityBuildings = [];
+            let bx = 0;
+            while (bx < gameCanvas.width + 200) {
+                const w = 55 + Math.random() * 65;
+                const h = 70 + Math.random() * 140;
+                cityBuildings.push({
+                    x: bx,
+                    width: w,
+                    height: h,
+                    color: Math.random() > 0.5 ? '#0369a1' : '#075985',
+                    windows: Math.floor(h / 25)
+                });
+                bx += w - 5;
+            }
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- MediaPipe Hands Kamera Kurulumu ---
+        let handsInstance = null;
+        let cameraInstance = null;
+
+        async function setupCameraAndHands() {
+            cameraInitMessage.textContent = 'Kamera başlatılıyor, lütfen izin verin...';
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('Tarayıcınız kamera erişimini desteklemiyor.');
+                }
+
+                handsInstance = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                handsInstance.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.6,
+                    minTrackingConfidence: 0.55
+                });
+
+                handsInstance.onResults(onHandResults);
+
+                cameraInstance = new Camera(inputVideo, {
+                    onFrame: async () => {
+                        if (handsInstance && controlMode === 'CAMERA') {
+                            await handsInstance.send({ image: inputVideo });
+                        }
+                    },
+                    width: 320,
+                    height: 240
+                });
+
+                await cameraInstance.start();
+                isCameraReady = true;
+                controlMode = 'CAMERA';
+                cameraFallbackOverlay.classList.add('hidden');
+                controlModeText.textContent = 'Kamera Aktif';
+                controlModeDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping';
+                cameraInitMessage.textContent = 'Kamera hazır! Elinizi ekrana gösterin.';
+                cameraStatusIcon.className = 'inline-block w-3 h-3 rounded-full bg-emerald-400';
+                return true;
+            } catch (error) {
+                console.warn('Kamera başlatılamadı, yedek moda geçiliyor:', error);
+                enableManualFallback('Kamera bulunamadı veya izin reddedildi. Fare/Klavye modu aktif.');
+                return false;
+            }
+        }
+
+        function enableManualFallback(reasonText) {
+            controlMode = 'MANUAL';
+            isCameraReady = false;
+            cameraFallbackOverlay.classList.remove('hidden');
+            controlModeText.textContent = 'Fare / Klavye Modu';
+            controlModeDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+            if (reasonText) {
+                cameraInitMessage.textContent = reasonText;
+                cameraStatusIcon.className = 'inline-block w-3 h-3 rounded-full bg-amber-400';
+            }
+        }
+
+        // --- El Takip Sonuçlarını İşleme ---
+        function onHandResults(results) {
+            outputCameraCanvas.width = inputVideo.videoWidth || 320;
+            outputCameraCanvas.height = inputVideo.videoHeight || 240;
+
+            camCtx.save();
+            camCtx.clearRect(0, 0, outputCameraCanvas.width, outputCameraCanvas.height);
+            camCtx.drawImage(results.image, 0, 0, outputCameraCanvas.width, outputCameraCanvas.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                isHandDetected = true;
+                handStatusTag.textContent = '✋ El Algılandı';
+                handStatusTag.className = 'bg-emerald-950/90 text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-semibold text-emerald-300 border border-emerald-400/40';
+
+                const landmarks = results.multiHandLandmarks[0];
+
+                // El iskeletini önizleme kutusuna çiz
+                drawConnectors(camCtx, landmarks, HAND_CONNECTIONS, { color: '#38bdf8', lineWidth: 3 });
+                drawLandmarks(camCtx, landmarks, { color: '#fbbf24', lineWidth: 1, radius: 3 });
+
+                // Avuç içi merkezi (9 numaralı eklem) ve işaret parmağı ucu (8 numaralı eklem) ortalaması
+                const palmCenter = landmarks[9];
+                const indexTip = landmarks[8];
+                const rawX = (palmCenter.x + indexTip.x) / 2;
+                const rawY = (palmCenter.y + indexTip.y) / 2;
+
+                // Ayna efekti nedeniyle X eksenini ters çevir (1 - rawX)
+                // El hareketini ekranın tamamına daha rahat yaymak için hassasiyet çarpanı uygula
+                const mirroredX = 1 - rawX;
+                targetNormX = Math.max(0.08, Math.min(0.45, (mirroredX - 0.15) * 0.85));
+                targetNormY = Math.max(0.06, Math.min(0.92, (rawY - 0.12) * 1.3));
+            } else {
+                isHandDetected = false;
+                handStatusTag.textContent = '⚠️ El Aranıyor...';
+                handStatusTag.className = 'bg-amber-950/90 text-[10px] sm:text-xs px-2 py-0.5 rounded-md font-semibold text-amber-300 border border-amber-400/40';
+            }
+            camCtx.restore();
+        }
+
+        // --- Yedek Kontrol Olay Dinleyicileri (Fare, Dokunmatik ve Klavye) ---
+        window.addEventListener('mousemove', (e) => {
+            if (controlMode === 'MANUAL' && gameState === 'PLAYING') {
+                targetNormX = Math.max(0.08, Math.min(0.45, e.clientX / gameCanvas.width));
+                targetNormY = Math.max(0.06, Math.min(0.92, e.clientY / gameCanvas.height));
+            }
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (controlMode === 'MANUAL' && gameState === 'PLAYING' && e.touches.length > 0) {
+                const touch = e.touches[0];
+                targetNormX = Math.max(0.08, Math.min(0.45, touch.clientX / gameCanvas.width));
+                targetNormY = Math.max(0.06, Math.min(0.92, touch.clientY / gameCanvas.height));
+            }
+        }, { passive: true });
+
+        window.addEventListener('keydown', (e) => {
+            if (keys.hasOwnProperty(e.key)) keys[e.key] = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (keys.hasOwnProperty(e.key)) keys[e.key] = false;
+        });
+
+        // --- Oyun Başlatma ve Sıfırlama ---
+        function resetGame() {
+            score = 0;
+            lives = maxLives;
+            hasShield = false;
+            invulnerableTimer = 0;
+            screenShake = 0;
+            baseSpeed = 5.5;
+            currentSpeed = baseSpeed;
+            frameCount = 0;
+            spawnTimer = 0;
+
+            obstacles = [];
+            collectibles = [];
+            particles = [];
+
+            plane.x = gameCanvas.width * 0.18;
+            plane.y = gameCanvas.height * 0.5;
+            plane.vy = 0;
+            plane.angle = 0;
+
+            targetNormX = 0.18;
+            targetNormY = 0.5;
+
+            updateHUD();
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            hudPanel.classList.remove('hidden');
+            gameState = 'PLAYING';
+        }
+
+        document.getElementById('startWithCameraBtn').addEventListener('click', async () => {
+            await initAudio();
+            const btn = document.getElementById('startWithCameraBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span>⏳</span><span>Kamera Açılıyor...</span>';
+            await setupCameraAndHands();
+            btn.disabled = false;
+            btn.innerHTML = '<span>📷</span><span>Kamera ile Oyna</span>';
+            resetGame();
+        });
+
+        document.getElementById('startWithManualBtn').addEventListener('click', async () => {
+            await initAudio();
+            enableManualFallback('Fare veya Yön Tuşları seçildi.');
+            resetGame();
+        });
+
+        document.getElementById('restartBtn').addEventListener('click', () => {
+            resetGame();
+        });
+
+        // --- HUD (Kullanıcı Arayüzü) Güncelleme ---
+        function updateHUD() {
+            scoreDisplay.textContent = Math.floor(score);
+            highScoreHud.textContent = highScore;
+
+            livesContainer.innerHTML = '';
+            for (let i = 0; i < maxLives; i++) {
+                const heart = document.createElement('span');
+                heart.textContent = i < lives ? '❤️' : '🖤';
+                heart.className = i < lives ? 'text-lg sm:text-xl transition-transform scale-110' : 'text-lg sm:text-xl opacity-40';
+                livesContainer.appendChild(heart);
+            }
+
+            if (hasShield) {
+                shieldIndicator.classList.remove('hidden');
+                shieldIndicator.classList.add('flex');
+            } else {
+                shieldIndicator.classList.add('hidden');
+                shieldIndicator.classList.remove('flex');
+            }
+        }
+
+        // --- Engel ve Güçlendirme Oluşturma ---
+        function spawnEntities() {
+            const h = gameCanvas.height;
+            const w = gameCanvas.width;
+
+            // Engel türleri:
+            // 1. 'building': Alttan yükselen gökdelen
+            // 2. 'storm': Gökyüzünde süzülen şimşekli fırtına bulutu
+            // 3. 'rocket': Hızlı gelen kırmızı ikaz füzesi
+            const rand = Math.random();
+
+            if (rand < 0.42) {
+                // Gökdelen
+                const bHeight = 110 + Math.random() * (h * 0.42);
+                const bWidth = 65 + Math.random() * 35;
+                obstacles.push({
+                    type: 'building',
+                    x: w + 50,
+                    y: h - bHeight,
+                    width: bWidth,
+                    height: bHeight,
+                    speedMult: 1.0
+                });
+            } else if (rand < 0.78) {
+                // Fırtına Bulutu
+                const cWidth = 95;
+                const cHeight = 52;
+                const cY = 60 + Math.random() * (h * 0.65);
+                obstacles.push({
+                    type: 'storm',
+                    x: w + 50,
+                    y: cY,
+                    width: cWidth,
+                    height: cHeight,
+                    speedMult: 1.15,
+                    bobOffset: Math.random() * Math.PI * 2
+                });
+            } else {
+                // Hızlı Füze / Drone
+                const rY = 70 + Math.random() * (h - 160);
+                obstacles.push({
+                    type: 'rocket',
+                    x: w + 80,
+                    y: rY,
+                    width: 64,
+                    height: 26,
+                    speedMult: 1.55
+                });
+            }
+
+            // %45 ihtimalle yıldız veya kalkan oluştur
+            if (Math.random() < 0.45) {
+                const isShield = !hasShield && Math.random() < 0.22;
+                collectibles.push({
+                    type: isShield ? 'shield' : 'star',
+                    x: w + 180 + Math.random() * 120,
+                    y: 80 + Math.random() * (h - 180),
+                    radius: 18,
+                    pulse: 0
+                });
+            }
+        }
+
+        // --- Parçacık Efekti Oluşturma ---
+        function createParticles(x, y, color, count = 15, speedScale = 1) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = (1.5 + Math.random() * 4.5) * speedScale;
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1.0,
+                    decay: 0.02 + Math.random() * 0.03,
+                    size: 3 + Math.random() * 5,
+                    color: color
+                });
+            }
+        }
+
+        // --- Çarpışma Kontrolü (AABB - Dikdörtgen Kesişimi) ---
+        function checkCollision(rect1, rect2) {
+            // Oyuncuya adil hissettirmek için hitbox'ı biraz daralt (forgiving hitbox)
+            const padX = 10;
+            const padY = 6;
+            return (
+                rect1.x + padX < rect2.x + rect2.width - padX &&
+                rect1.x + rect1.width - padX > rect2.x + padX &&
+                rect1.y + padY < rect2.y + rect2.height - padY &&
+                rect1.y + rect1.height - padY > rect2.y + padY
+            );
+        }
+
+        // --- Oyun Mantığı Güncelleme ---
+        function update() {
+            const w = gameCanvas.width;
+            const h = gameCanvas.height;
+
+            // Arka plan bulutları her durumda yavaşça aksın
+            bgClouds.forEach(c => {
+                c.x -= c.speed * (gameState === 'PLAYING' ? 1.4 : 0.6);
+                if (c.x < -150) {
+                    c.x = w + 150;
+                    c.y = Math.random() * (h * 0.65);
+                }
+            });
+
+            if (gameState !== 'PLAYING') return;
+
+            frameCount++;
+            score += 0.15;
+            currentSpeed = baseSpeed + Math.min(8, score / 250);
+
+            if (Math.floor(score) > highScore) {
+                highScore = Math.floor(score);
+                localStorage.setItem('gokyuzuKaptaniHighScore', highScore.toString());
+            }
+
+            if (frameCount % 6 === 0) {
+                scoreDisplay.textContent = Math.floor(score);
+                highScoreHud.textContent = highScore;
+            }
+
+            // Klavye kontrolleri aktifse hedef koordinatı güncelle
+            if (controlMode === 'MANUAL') {
+                const keySpeed = 0.014;
+                if (keys.ArrowUp || keys.w) targetNormY = Math.max(0.06, targetNormY - keySpeed);
+                if (keys.ArrowDown || keys.s) targetNormY = Math.min(0.92, targetNormY + keySpeed);
+                if (keys.ArrowLeft || keys.a) targetNormX = Math.max(0.08, targetNormX - keySpeed);
+                if (keys.ArrowRight || keys.d) targetNormX = Math.min(0.45, targetNormX + keySpeed);
+            }
+
+            // Uçağı hedef konuma yumuşakça (Lerp) hareket ettir
+            const targetPixelX = targetNormX * w;
+            const targetPixelY = targetNormY * h;
+
+            const prevY = plane.y;
+            plane.x += (targetPixelX - plane.x) * 0.14;
+            plane.y += (targetPixelY - plane.y) * 0.14;
+            plane.vy = plane.y - prevY;
+
+            // Dikey hıza göre uçağın burnunu eğ
+            const targetAngle = Math.max(-0.45, Math.min(0.45, plane.vy * 0.045));
+            plane.angle += (targetAngle - plane.angle) * 0.2;
+            plane.propellerAngle += 0.65;
+
+            // Egzoz dumanı parçacığı
+            if (frameCount % 3 === 0) {
+                particles.push({
+                    x: plane.x - 10,
+                    y: plane.y + plane.height * 0.5,
+                    vx: -currentSpeed * 0.6,
+                    vy: (Math.random() - 0.5) * 1.2,
+                    life: 0.7,
+                    decay: 0.03,
+                    size: 4 + Math.random() * 4,
+                    color: 'rgba(255, 255, 255, 0.75)'
+                });
+            }
+
+            // Uzak şehir silüetini kaydır
+            cityBuildings.forEach(b => {
+                b.x -= currentSpeed * 0.35;
+                if (b.x + b.width < 0) {
+                    const maxRight = Math.max(...cityBuildings.map(item => item.x + item.width));
+                    b.x = maxRight - 5;
+                }
+            });
+
+            // Yeni engel oluşturma zamanlayıcısı
+            spawnTimer++;
+            const spawnInterval = Math.max(48, Math.floor(105 - currentSpeed * 4));
+            if (spawnTimer >= spawnInterval) {
+                spawnEntities();
+                spawnTimer = 0;
+            }
+
+            // Dokunulmazlık ve ekran sarsıntısı sayaçları
+            if (invulnerableTimer > 0) invulnerableTimer--;
+            if (screenShake > 0) screenShake *= 0.85;
+
+            // Engelleri güncelle ve çarpışma kontrolü yap
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                obs.x -= currentSpeed * obs.speedMult;
+
+                if (obs.type === 'storm') {
+                    obs.y += Math.sin(frameCount * 0.05 + obs.bobOffset) * 1.1;
+                } else if (obs.type === 'rocket' && frameCount % 2 === 0) {
+                    particles.push({
+                        x: obs.x + obs.width,
+                        y: obs.y + obs.height * 0.5,
+                        vx: 2,
+                        vy: (Math.random() - 0.5) * 2,
+                        life: 0.6,
+                        decay: 0.04,
+                        size: 5,
+                        color: '#fb923c'
+                    });
+                }
+
+                // Çarpışma Kontrolü
+                if (invulnerableTimer === 0 && checkCollision(plane, obs)) {
+                    obstacles.splice(i, 1);
+
+                    if (hasShield) {
+                        // Kalkan darbeyi emer
+                        hasShield = false;
+                        invulnerableTimer = 45;
+                        screenShake = 8;
+                        playSound('shieldBreak');
+                        createParticles(plane.x + plane.width / 2, plane.y + plane.height / 2, '#38bdf8', 25, 1.3);
+                        updateHUD();
+                    } else {
+                        // Can kaybı
+                        lives--;
+                        invulnerableTimer = 75;
+                        screenShake = 16;
+                        playSound('hit');
+                        createParticles(plane.x + plane.width / 2, plane.y + plane.height / 2, '#f43f5e', 30, 1.5);
+                        updateHUD();
+
+                        if (lives <= 0) {
+                            triggerGameOver();
+                            return;
+                        }
+                    }
+                    continue;
+                }
+
+                if (obs.x + obs.width < -100) {
+                    obstacles.splice(i, 1);
+                }
+            }
+
+            // Toplanabilir Öğeleri (Yıldız ve Kalkan) Güncelle
+            for (let i = collectibles.length - 1; i >= 0; i--) {
+                const item = collectibles[i];
+                item.x -= currentSpeed * 0.9;
+                item.pulse += 0.08;
+
+                const itemBox = {
+                    x: item.x - item.radius,
+                    y: item.y - item.radius,
+                    width: item.radius * 2,
+                    height: item.radius * 2
+                };
+
+                if (checkCollision(plane, itemBox)) {
+                    if (item.type === 'star') {
+                        score += 50;
+                        playSound('star');
+                        createParticles(item.x, item.y, '#fbbf24', 18, 1.1);
+                    } else if (item.type === 'shield') {
+                        hasShield = true;
+                        playSound('shield');
+                        createParticles(item.x, item.y, '#38bdf8', 22, 1.2);
+                    }
+                    updateHUD();
+                    collectibles.splice(i, 1);
+                    continue;
+                }
+
+                if (item.x < -50) {
+                    collectibles.splice(i, 1);
+                }
+            }
+
+            // Parçacıkları Güncelle
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= p.decay;
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        function triggerGameOver() {
+            gameState = 'GAMEOVER';
+            playSound('gameover');
+            hudPanel.classList.add('hidden');
+            gameOverScreen.classList.remove('hidden');
+
+            const finalScore = Math.floor(score);
+            document.getElementById('finalScoreText').textContent = finalScore;
+            document.getElementById('finalHighScoreText').textContent = highScore;
+
+            const newRecordBadge = document.getElementById('newRecordBadge');
+            if (finalScore > 0 && finalScore >= highScore) {
+                newRecordBadge.classList.remove('hidden');
+            } else {
+                newRecordBadge.classList.add('hidden');
+            }
+        }
+
+        // --- Çizim (Render) Fonksiyonları ---
+        function drawCloud(x, y, scale) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(scale, scale);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+            ctx.beginPath();
+            ctx.arc(0, 0, 28, 0, Math.PI * 2);
+            ctx.arc(25, -10, 34, 0, Math.PI * 2);
+            ctx.arc(55, 0, 26, 0, Math.PI * 2);
+            ctx.arc(28, 10, 28, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function drawPlane() {
+            // Dokunulmazlık yanıp sönme efekti
+            if (invulnerableTimer > 0 && Math.floor(invulnerableTimer / 5) % 2 === 0) {
+                return;
+            }
+
+            ctx.save();
+            ctx.translate(plane.x + plane.width / 2, plane.y + plane.height / 2);
+            ctx.rotate(plane.angle);
+
+            // Aktif Kalkan Halesi
+            if (hasShield) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+                ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, 50 + Math.sin(frameCount * 0.15) * 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Kuyruk Kanadı
+            ctx.fillStyle = '#e11d48';
+            ctx.beginPath();
+            ctx.moveTo(-34, 0);
+            ctx.lineTo(-42, -18);
+            ctx.lineTo(-22, -4);
+            ctx.closePath();
+            ctx.fill();
+
+            // Ana Gövde
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 36, 14, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Gövde Alt Şeridi
+            ctx.fillStyle = '#f43f5e';
+            ctx.beginPath();
+            ctx.ellipse(0, 5, 32, 6, 0, 0, Math.PI);
+            ctx.fill();
+
+            // Kokpit Camı
+            ctx.fillStyle = '#0284c7';
+            ctx.beginPath();
+            ctx.ellipse(10, -5, 13, 7, 0.15, Math.PI, Math.PI * 2);
+            ctx.fill();
+
+            // Ana Kanat
+            ctx.fillStyle = '#fbbf24';
+            ctx.beginPath();
+            ctx.moveTo(-4, 2);
+            ctx.lineTo(-14, 18);
+            ctx.lineTo(8, 18);
+            ctx.lineTo(12, 2);
+            ctx.closePath();
+            ctx.fill();
+
+            // Burun ve Dönen Pervane
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(34, -4, 5, 8);
+            const propH = Math.abs(Math.sin(plane.propellerAngle)) * 22 + 4;
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(38, -propH / 2, 3, propH);
+
+            ctx.restore();
+        }
+
+        function drawObstacles() {
+            obstacles.forEach(obs => {
+                if (obs.type === 'building') {
+                    // Gökdelen Gövdesi
+                    const grad = ctx.createLinearGradient(obs.x, obs.y, obs.x + obs.width, obs.y);
+                    grad.addColorStop(0, '#1e293b');
+                    grad.addColorStop(1, '#334155');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+
+                    // Çatı Detayı ve Uyarı Işığı
+                    ctx.fillStyle = '#475569';
+                    ctx.fillRect(obs.x - 3, obs.y, obs.width + 6, 8);
+                    ctx.fillStyle = Math.floor(frameCount / 15) % 2 === 0 ? '#ef4444' : '#7f1d1d';
+                    ctx.beginPath();
+                    ctx.arc(obs.x + obs.width / 2, obs.y - 6, 4, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Pencereler
+                    ctx.fillStyle = '#fef08a';
+                    const cols = 3;
+                    const padX = 10;
+                    const winW = (obs.width - padX * 2 - (cols - 1) * 6) / cols;
+                    for (let wy = obs.y + 18; wy < obs.y + obs.height - 20; wy += 24) {
+                        for (let c = 0; c < cols; c++) {
+                            if ((Math.floor(wy) + c) % 3 !== 0) {
+                                ctx.fillRect(obs.x + padX + c * (winW + 6), wy, winW, 12);
+                            }
+                        }
+                    }
+                } else if (obs.type === 'storm') {
+                    // Koyu Fırtına Bulutu
+                    ctx.save();
+                    ctx.translate(obs.x + obs.width / 2, obs.y + obs.height / 2);
+                    ctx.fillStyle = '#334155';
+                    ctx.beginPath();
+                    ctx.arc(-22, 4, 22, 0, Math.PI * 2);
+                    ctx.arc(0, -8, 28, 0, Math.PI * 2);
+                    ctx.arc(24, 4, 22, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Şimşek Çizimi
+                    if (Math.floor(frameCount / 10) % 3 === 0) {
+                        ctx.strokeStyle = '#facc15';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.moveTo(0, 12);
+                        ctx.lineTo(-8, 28);
+                        ctx.lineTo(4, 28);
+                        ctx.lineTo(-4, 44);
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                } else if (obs.type === 'rocket') {
+                    // Kırmızı Füze
+                    ctx.save();
+                    ctx.translate(obs.x + obs.width / 2, obs.y + obs.height / 2);
+
+                    // Füze Gövdesi
+                    ctx.fillStyle = '#dc2626';
+                    ctx.beginPath();
+                    ctx.roundRect(-24, -10, 48, 20, 8);
+                    ctx.fill();
+
+                    // Sivri Burun
+                    ctx.fillStyle = '#facc15';
+                    ctx.beginPath();
+                    ctx.moveTo(-24, -10);
+                    ctx.lineTo(-36, 0);
+                    ctx.lineTo(-24, 10);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Kuyruk Kanatçıkları
+                    ctx.fillStyle = '#991b1b';
+                    ctx.fillRect(16, -15, 10, 30);
+                    ctx.restore();
+                }
+            });
+        }
+
+        function drawCollectibles() {
+            collectibles.forEach(item => {
+                ctx.save();
+                ctx.translate(item.x, item.y);
+                const scale = 1 + Math.sin(item.pulse) * 0.12;
+                ctx.scale(scale, scale);
+
+                if (item.type === 'star') {
+                    // Altın Yıldız
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    for (let i = 0; i < 5; i++) {
+                        const outerAngle = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+                        const innerAngle = outerAngle + Math.PI / 5;
+                        const ox = Math.cos(outerAngle) * 18;
+                        const oy = Math.sin(outerAngle) * 18;
+                        const ix = Math.cos(innerAngle) * 8;
+                        const iy = Math.sin(innerAngle) * 8;
+                        if (i === 0) ctx.moveTo(ox, oy);
+                        else ctx.lineTo(ox, oy);
+                        ctx.lineTo(ix, iy);
+                    }
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.stroke();
+                } else if (item.type === 'shield') {
+                    // Mavi Kalkan Küresi
+                    ctx.fillStyle = 'rgba(14, 165, 233, 0.85)';
+                    ctx.strokeStyle = '#e0f2fe';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 16px Inter';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('🛡️', 0, 1);
+                }
+
+                ctx.restore();
+            });
+        }
+
+        function render() {
+            const w = gameCanvas.width;
+            const h = gameCanvas.height;
+
+            ctx.save();
+            // Çarpışma anında ekran sarsıntısı uygula
+            if (screenShake > 0.5) {
+                const dx = (Math.random() - 0.5) * screenShake;
+                const dy = (Math.random() - 0.5) * screenShake;
+                ctx.translate(dx, dy);
+            }
+
+            // Gökyüzü Arka Planı
+            const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
+            skyGrad.addColorStop(0, '#0284c7');
+            skyGrad.addColorStop(0.6, '#38bdf8');
+            skyGrad.addColorStop(1, '#e0f2fe');
+            ctx.fillStyle = skyGrad;
+            ctx.fillRect(0, 0, w, h);
+
+            // Güneş
+            ctx.fillStyle = 'rgba(254, 240, 138, 0.35)';
+            ctx.beginPath();
+            ctx.arc(w * 0.82, h * 0.18, 70, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(w * 0.82, h * 0.18, 45, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Arka Plan Bulutları
+            bgClouds.forEach(c => drawCloud(c.x, c.y, c.scale));
+
+            // Uzak Şehir Silüeti (Paralaks Katman)
+            cityBuildings.forEach(b => {
+                ctx.fillStyle = b.color;
+                ctx.globalAlpha = 0.35;
+                ctx.fillRect(b.x, h - b.height, b.width, b.height);
+                ctx.globalAlpha = 1.0;
+            });
+
+            // Engeller, Güçlendirmeler ve Uçak
+            drawObstacles();
+            drawCollectibles();
+            drawPlane();
+
+            // Parçacıklar
+            particles.forEach(p => {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, p.life);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            });
+
+            ctx.restore();
+        }
+
+        // --- Ana Animasyon Döngüsü ---
+        function gameLoop() {
+            update();
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Sayfa yüklendiğinde döngüyü başlat
+        window.onload = function () {
+            highScoreHud.textContent = highScore;
+            gameLoop();
+        };
+    </script>
+</body>
+</html>
